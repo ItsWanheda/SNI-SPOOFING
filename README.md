@@ -1,466 +1,528 @@
+
 # SNI-Spoofing
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python Version](https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://www.microsoft.com/windows)
-[![Status: Active](https://img.shields.io/badge/status-active-success.svg)]()
+<p align="center">
+  <strong>Network-level SNI manipulation research tool for authorized security testing</strong>
+</p>
 
-> **Bypass DPI with IP/TCP-header manipulation** — a high-performance, configurable SNI (Server Name Indication) spoofing tool designed for network analysis, privacy testing, and educational purposes.
+<p align="center">
+  <a href="https://github.com/ItsWanheda/SNI-SPOOFING"><img src="https://img.shields.io/badge/project-SNI--Spoofing-111827?style=for-the-badge" alt="Project"></a>
+  <a href="https://github.com/ItsWanheda/SNI-SPOOFING/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge" alt="MIT License"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.8%E2%80%933.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8 to 3.12"></a>
+  <a href="https://github.com/ItsWanheda/SNI-SPOOFING"><img src="https://img.shields.io/badge/platform-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
+</p>
+
+<p align="center">
+  <em>Explore TLS ClientHello construction, packet interception, TCP sequencing, and relay lifecycle management in a controlled environment.</em>
+</p>
 
 > [!WARNING]
-> **Authorized use only.** This tool is intended for **authorized security testing, educational research, and privacy protection**. Unauthorized use of SNI spoofing to bypass security controls or access restricted networks without explicit permission may be illegal and unethical. Use it at your own risk and comply with all applicable laws and network policies.
+> **Authorized use only.** This project is intended for security research, laboratory environments, protocol analysis, and networks you own or are explicitly authorized to test. Do not use it to circumvent access controls, organizational restrictions, or network policies without permission.
 
 ---
 
-## 📋 Table of Contents
+## 📖 Overview
 
-* [✨ Features](#-features)
-* [🆕 What's New](#-whats-new)
-* [🏗️ Architecture](#️-architecture)
-* [📦 Prerequisites](#-prerequisites)
-* [🛠️ Installation & Setup](#️-installation--setup)
-* [⚙️ Configuration](#️-configuration)
-* [🚀 Usage](#-usage)
-* [🔧 Troubleshooting](#-troubleshooting)
-* [🛡️ Security Considerations](#️-security-considerations)
-* [🤝 Contributing](#-contributing)
-* [📄 License](#-license)
-* [📞 Contact](#-contact)
+**SNI-Spoofing** is a Windows-focused Python networking project that experiments with manipulating the early stages of TLS traffic at the packet level.
 
----
+The implementation combines:
 
-## ✨ Features
+- **Python asyncio** for connection and relay lifecycle management
+- **WinDivert via pydivert** for packet interception and injection
+- **Custom TLS ClientHello construction** for protocol experimentation
+- **IPv4 / IPv6-aware networking helpers**
+- **Config-driven runtime behavior**
+- **Bounded retries and graceful shutdown**
+- **Thread-safe state management** between asynchronous and packet-processing components
 
-* **Dynamic SNI Rotation**
-  Randomly selects an SNI from a configurable list for each connection to reduce predictable fingerprinting.
-
-* **Multi-Protocol Support**
-  Full support for both **IPv4** and **IPv6**.
-
-* **TLS 1.2 & 1.3 Compatibility**
-  Generates realistic TLS `ClientHello` packets with relevant extensions, including Key Share, Supported Groups, SNI, and Padding.
-
-* **Robust Error Handling**
-  Bounded retry logic for remote connections, exponential backoff on packet-receive errors, and graceful shutdown handling.
-
-* **Thread-Safe Packet Injection**
-  Uses `pydivert ≥ 2.0` (`WinDivert`) to manipulate packets at the network stack level with properly lock-protected state.
-
-* **Race-Condition Free**
-  Connections are registered only after `sock_connect` succeeds. The injector ignores half-open sockets through a `ready` flag.
-
-* **Input Validation**
-  Configuration IPs and ports are validated with `inet_pton`, while TLS field lengths are enforced:
-
-  * 32-byte `random`
-  * 32-byte `session_id`
-  * 32-byte `key_share`
-  * 1–255 byte SNI
-
-* **Configurable**
-  Runtime settings such as listen port, target IP, SNI list, TLS version, and retry behavior are managed through `config.json`.
-
-* **Bidirectional Relay**
-  Uses clean `asyncio.wait(FIRST_COMPLETED)` teardown. When one direction ends, the other is cancelled and sockets are released.
+The repository is primarily useful as a practical study of how application-layer TLS metadata interacts with lower-level TCP packet behavior.
 
 ---
 
-## 🆕 What's New
+## 🧭 Table of Contents
 
-### v2.0.0 Overhaul
+- [Overview](#-overview)
+- [Core Capabilities](#-core-capabilities)
+- [Architecture](#-architecture)
+- [Packet and Connection Flow](#-packet-and-connection-flow)
+- [Repository Structure](#-repository-structure)
+- [Requirements](#-requirements)
+- [Installation](#-installation)
+- [Configuration](#-configuration)
+- [Running the Project](#-running-the-project)
+- [Operational Notes](#-operational-notes)
+- [Troubleshooting](#-troubleshooting)
+- [Security Considerations](#-security-considerations)
+- [Development](#-development)
+- [Contributing](#-contributing)
+- [License](#-license)
+- [Maintainer](#-maintainer)
 
-| Area               | Change                                                                                                                                                                                                                     |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Critical bug**   | `relay_main_loop` was completely broken: `loop.sock_sendall()` returns `None`, but the previous implementation compared it to `len(data)` and raised on every send. **Fixed.**                                             |
-| **Race condition** | `FakeInjectiveConnection` was registered before `sock_connect`, allowing a stray packet to tear down the socket during the handshake. It is now registered **after** a successful connection through a thread-safe helper. |
-| **Thread safety**  | `fake_injective_connections` was mutated from three threads — asyncio, WinDivert, and the signal handler — without synchronization. It is now protected by a single `threading.Lock`.                                      |
-| **Lifecycle**      | Retry attempts no longer leak stale dictionary entries. Relay tasks remain alive and are cancelled cleanly during teardown.                                                                                                |
-| **API migration**  | `pydivert.PyDivert` → `pydivert.WinDivert`, matching the API introduced in `pydivert ≥ 2.0`.                                                                                                                               |
-| **Resilience**     | The injector receive loop uses exponential backoff so it does not busy-spin when the WinDivert handle is closed.                                                                                                           |
-| **Validation**     | `_validate_config()` rejects malformed IP addresses, ports, and TLS versions at startup with clear log messages.                                                                                                           |
-| **Hardening**      | `Packet.py` rejects malformed TLS fields explicitly instead of relying on bare `assert` statements.                                                                                                                        |
+---
+
+## ✨ Core Capabilities
+
+| Capability | Description |
+| --- | --- |
+| **TLS ClientHello construction** | Builds controlled TLS handshake payloads containing SNI and related extensions. |
+| **SNI selection** | Supports a configurable pool of SNI values for protocol experiments. |
+| **TCP packet processing** | Uses WinDivert to observe and manipulate selected packets at the Windows network layer. |
+| **IPv4 / IPv6 support** | Network configuration and validation account for both address families. |
+| **TLS 1.2 / 1.3 fields** | Supports the TLS versions represented by the current configuration and packet-building logic. |
+| **Async relay** | Uses asyncio to relay traffic in both directions and coordinate connection teardown. |
+| **Bounded retries** | Connection attempts use configurable retry limits and delays. |
+| **Input validation** | Addresses, ports, TLS values, and selected TLS field lengths are validated before use. |
+| **Graceful shutdown** | Active sockets and relay tasks are cleaned up when the process exits. |
+| **Structured configuration** | Runtime values live in config.json instead of being scattered through the source. |
 
 ---
 
 ## 🏗️ Architecture
 
-```text
-┌──────────┐         ┌────────────────────────────────────────┐         ┌──────────────┐
-│  Client  │────────►│  SNI Proxy (127.0.0.1:8080)            │────────►│ Target Server│
-└──────────┘         │                                        │         └──────────────┘
-                     │  ┌──────────────┐    ┌──────────────┐  │
-                     │  │ asyncio loop │◄──►│ FakeTcpInj.  │  │
-                     │  │    (relay)   │    │  (WinDivert) │  │
-                     │  └──────────────┘    └──────┬───────┘  │
-                     │                             │          │
-                     │                  intercepts SYN/ACK    │
-                     │                  injects fake CH       │
-                     │                             │          │
-                     └─────────────────────────────┼──────────┘
-                                                   │
-                                          ┌────────▼─────────┐
-                                          │  WinDivert 1.4   │
-                                          │  (kernel driver) │
-                                          └──────────────────┘
-```
+At a high level, the project has four cooperating layers:
 
-### Packet Flow
+~~~text
+┌─────────────────┐
+│     Client      │
+└────────┬────────┘
+         │
+         ▼
+┌──────────────────────────────┐
+│       SNI Proxy / Relay      │
+│                              │
+│  ┌────────────────────────┐  │
+│  │      asyncio relay     │  │
+│  └───────────┬────────────┘  │
+│              │               │
+│  ┌───────────▼────────────┐  │
+│  │  Connection lifecycle  │  │
+│  └───────────┬────────────┘  │
+└──────────────┼───────────────┘
+               │
+               ▼
+┌──────────────────────────────┐
+│   WinDivert / pydivert       │
+│   Packet interception layer  │
+└──────────────┬───────────────┘
+               │
+               ▼
+┌──────────────────────────────┐
+│        Target endpoint       │
+└──────────────────────────────┘
+~~~
 
-1. The client connects to `LISTEN_HOST:LISTEN_PORT`.
-2. The proxy opens an outgoing socket to `CONNECT_IP:CONNECT_PORT`.
-3. `FakeTcpInjector`, through WinDivert, intercepts the SYN/SYN-ACK/ACK sequence of the outgoing TCP handshake.
-4. Once the three-way handshake completes, the injector **injects a fake `ClientHello` with a wrong TCP sequence number** (`wrong_seq`) to confuse DPI middleboxes.
-5. The legitimate server's ACK of the fake data confirms that the bypass sequence completed, and the injector detaches.
-6. A bidirectional `asyncio` relay takes over between the two sockets.
+### Design goals
+
+- Keep application networking separate from packet construction.
+- Make configuration explicit and reviewable.
+- Bound retries and cleanup work.
+- Protect shared packet-processing state from concurrent mutation.
+- Make failures observable through logging.
 
 ---
 
-## 📦 Prerequisites
+## 🔬 Packet and Connection Flow
 
-| Requirement    | Notes                                                                    |
-| -------------- | ------------------------------------------------------------------------ |
-| **OS**         | Windows 10/11 — WinDivert is Windows-only                                |
-| **Python**     | **3.8–3.12** — `pydivert` 2.x has no wheel for Python 3.13/3.14          |
-| **Privileges** | **Administrator** access is required to load the WinDivert kernel driver |
-| **Antivirus**  | You may need an exclusion for the `pydivert` directory and `python.exe`  |
+The implementation is designed around a controlled packet-processing lifecycle:
+
+1. A client connection reaches the configured local listener.
+2. The application establishes the corresponding outbound connection.
+3. The packet-processing layer observes the relevant TCP handshake.
+4. The handshake module constructs the experimental TLS payload.
+5. Packet-processing state is coordinated with the asynchronous relay.
+6. Once packet-level processing is complete, the normal bidirectional relay handles application data.
+7. When either direction terminates, the relay cancels the remaining task and releases resources.
+
+> **Research note:** TCP sequencing, retransmission behavior, TLS framing, and middlebox behavior can vary between operating systems, network paths, and server implementations. Results from a laboratory environment should not be treated as universally reproducible.
 
 ---
 
-## 🛠️ Installation & Setup
+## 📁 Repository Structure
 
-### 1. Clone the Repository
+~~~text
+SNI-SPOOFING/
+├── .github/
+│   └── ...                    # GitHub project configuration
+├── utils/
+│   ├── Network.py             # Network helpers
+│   └── Packet.py              # Packet/TLS construction and validation
+├── SNI.py                     # Main application
+├── Fake_Handshake.py          # Handshake implementation
+├── Injector.py                # Packet injection lifecycle
+├── Log_Monitoring.py          # Logging / monitoring
+├── config.json                # Runtime configuration
+├── requirements.txt           # Python dependencies
+├── SECURITY.md                # Security reporting policy
+├── CONTRIBUTING.md            # Contribution guidelines
+├── CODE_OF_CONDUCT.md         # Community standards
+├── LICENSE                    # MIT License
+└── README.md                  # Project documentation
+~~~
 
-```bash
-git clone https://github.com/ItsWanheda/SNI-Spoofing.git
-cd SNI-Spoofing
-```
+---
 
-### 2. Install Python Dependencies
+## 📦 Requirements
 
-> [!WARNING]
-> **Use Python 3.12 or earlier.** On Python 3.14, `pydivert` may import successfully, but the WinDivert handle may fail to bind.
+| Requirement | Current project expectation |
+| --- | --- |
+| **Operating system** | Windows 10 / 11 |
+| **Python** | 3.8–3.12 |
+| **Dependency** | pydivert >= 3.1.0 |
+| **Privileges** | Administrator privileges may be required by WinDivert |
+| **Network access** | Use only an authorized test environment |
 
-```powershell
-# Recommended: create a virtual environment
-py -3.12 -m venv venv
+The dependency list is intentionally small:
 
-# Activate the environment
-.\venv\Scripts\Activate.ps1
+~~~text
+pydivert>=3.1.0
+~~~
 
-# Upgrade pip
-pip install --upgrade pip
+> [!NOTE]
+> WinDivert is a Windows kernel-level packet interception component. Python version compatibility and driver availability should be verified in your test environment before debugging application-level behavior.
 
-# Install dependencies
-pip install pydivert
-```
+---
 
-### 3. Configure `config.json`
+## 🛠️ Installation
 
-Edit `config.json` in the project root.
+### 1. Clone the repository
 
-See the [Configuration](#️-configuration) section for the complete schema.
+~~~powershell
+git clone https://github.com/ItsWanheda/SNI-SPOOFING.git
+cd SNI-SPOOFING
+~~~
 
-### 4. Add Windows Defender Exclusions
+### 2. Create a virtual environment
 
-> [!CAUTION]
-> WinDivert operates at the kernel level and may be flagged by security software. Only create exclusions if you understand and accept the security implications.
+Using Python 3.12 is a practical baseline for the current project:
 
-Open **PowerShell as Administrator** and run:
+~~~powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+~~~
 
-```powershell
-$divertPath = python -c "import pydivert, os; print(os.path.dirname(pydivert.__file__))"
+### 3. Install dependencies
 
-Add-MpPreference -ExclusionPath $divertPath
-Add-MpPreference -ExclusionPath "C:\Windows\System32\drivers\WinDivert1.4.sys"
-Add-MpPreference -ExclusionProcess "python.exe"
-Add-MpPreference -ExclusionProcess "py.exe"
-```
+~~~powershell
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+~~~
 
-If you're using a corporate device where UAC elevation is blocked, add the required paths through:
+### 4. Review the configuration
 
-**Windows Security → Virus & threat protection → Exclusions**
+Before running the application, inspect:
 
-### 5. Run the Proxy
+~~~text
+config.json
+~~~
 
-Run the application from the **same elevated PowerShell session** with the virtual environment active:
-
-```powershell
-python SNI.py
-```
-
-Expected output:
-
-```text
-@ItsWanheda - SNI Proxy Overhauled
-SNI Proxy listening on 127.0.0.1:8080
-Forwarding to 1.2.3.4:443 (interface: 192.168.1.10)
-```
+Use an endpoint and network interface that belong to your authorized test environment.
 
 ---
 
 ## ⚙️ Configuration
 
-All runtime settings are stored in `config.json` next to `SNI.py`.
+The repository currently ships with the following configuration shape:
 
-### Example Configuration
-
-```json
+~~~json
 {
   "LISTEN_HOST": "127.0.0.1",
-  "LISTEN_PORT": 8080,
+  "LISTEN_PORT": 1080,
   "CONNECT_IP": "1.2.3.4",
   "CONNECT_PORT": 443,
-  "TLS_VERSION": "1.3",
   "SNI_LIST": [
     "www.google.com",
     "www.youtube.com",
-    "auth.vercel.com",
-    "www.microsoft.com"
+    "www.cloudflare.com",
+    "www.github.com"
   ],
+  "TLS_VERSION": "1.3",
   "MAX_RETRIES": 3,
-  "RETRY_DELAY": 2
+  "RETRY_DELAY": 2,
+  "LOG_LEVEL": "INFO",
+  "HEALTH_CHECK_PORT": 8080
 }
-```
+~~~
 
-### Configuration Reference
+### Configuration reference
 
-| Key            | Type          | Description                                                                                                                 | Default              |
-| -------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `LISTEN_HOST`  | string        | Local IP address the proxy binds to. Use `127.0.0.1` for local-only access or `0.0.0.0` to accept connections from the LAN. | `127.0.0.1`          |
-| `LISTEN_PORT`  | int `1–65535` | Local port used by the proxy.                                                                                               | `8080`               |
-| `CONNECT_IP`   | string        | Target server IP address, supporting IPv4/IPv6.                                                                             | *required*           |
-| `CONNECT_PORT` | int `1–65535` | Target server port, usually `443`.                                                                                          | *required*           |
-| `TLS_VERSION`  | `1.2 \| 1.3`  | TLS version encoded in the fake `ClientHello`.                                                                              | `1.2`                |
-| `SNI_LIST`     | list[string]  | Pool of fake SNIs. One is selected randomly for each connection.                                                            | `["www.google.com"]` |
-| `MAX_RETRIES`  | int `0–100`   | Number of connection attempts before giving up.                                                                             | `3`                  |
-| `RETRY_DELAY`  | float `0–60`  | Delay in seconds between retry attempts.                                                                                    | `2`                  |
+| Key | Type | Purpose |
+| --- | --- | --- |
+| LISTEN_HOST | string | Local address used by the listener. |
+| LISTEN_PORT | integer | Local TCP listening port. |
+| CONNECT_IP | string | Authorized target endpoint address. |
+| CONNECT_PORT | integer | Target TCP port. |
+| SNI_LIST | array | SNI values used by the handshake experiment. |
+| TLS_VERSION | string | TLS version represented in the generated handshake. |
+| MAX_RETRIES | integer | Maximum connection retry count. |
+| RETRY_DELAY | number | Delay between retry attempts, in seconds. |
+| LOG_LEVEL | string | Application logging verbosity. |
+| HEALTH_CHECK_PORT | integer | Port reserved for health/monitoring functionality. |
 
-Configuration is validated at startup. Invalid values cause a clear error message and a clean exit.
+### Configuration guidance
+
+- Keep LISTEN_HOST bound to localhost unless your authorized lab specifically requires another interface.
+- Replace placeholder target values before testing.
+- Keep retry limits bounded.
+- Use a small, controlled SNI list while developing.
+- Never place credentials, API keys, or private secrets in config.json.
 
 ---
 
-## 🚀 Usage
+## ▶️ Running the Project
 
-### Basic Run
+Start the application from an elevated PowerShell session when required by the local WinDivert installation:
 
-In an elevated PowerShell session with the virtual environment active:
-
-```powershell
+~~~powershell
+.\.venv\Scripts\Activate.ps1
 python SNI.py
-```
+~~~
 
-### Point Your Application at the Proxy
+For a first test, use a controlled endpoint and observe the application logs before introducing additional variables.
 
-Configure your client — such as a browser, `curl`, game, or other application — to use:
+### Stop the application
 
-```text
-127.0.0.1:8080
-```
+Use:
 
-as the appropriate proxy endpoint for your integration.
+~~~text
+Ctrl+C
+~~~
 
-> **Note:** This repository provides the SNI-spoofing engine. Client-side proxy configuration is handled externally.
+The application is designed to clean up active sockets, relay tasks, and packet-processing state during shutdown.
 
-### Graceful Shutdown
+---
 
-Press `Ctrl+C` once.
+## 🧪 Operational Notes
 
-The proxy will:
+This project touches several layers of the networking stack at once. When testing changes, isolate variables.
 
-* Close all open sockets.
-* Tear down active injectors.
-* Cancel in-flight relay tasks.
-* Exit cleanly.
+### Application layer
+
+Confirm:
+
+- Python environment is active.
+- Dependencies import successfully.
+- Configuration parses correctly.
+- The listener can bind to its configured port.
+
+### Network layer
+
+Confirm:
+
+- The target address is reachable from the authorized test machine.
+- The configured port is available.
+- Windows Firewall rules are understood.
+- WinDivert is installed and accessible.
+
+### Packet layer
+
+Use packet-capture and logging tools in your lab to understand:
+
+- TCP handshake state
+- packet ordering
+- retransmissions
+- TLS record boundaries
+- ClientHello contents
+- connection teardown
+
+Avoid changing several layers simultaneously; otherwise it becomes difficult to determine which change caused a result.
 
 ---
 
 ## 🔧 Troubleshooting
 
-### ❌ `ModuleNotFoundError: No module named 'pydivert'`
+### pydivert import error
 
-Install `pydivert` inside your active virtual environment:
+Verify that the virtual environment is active:
 
-```powershell
-pip install pydivert
-```
+~~~powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+~~~
 
-Make sure the virtual environment is active:
+Then verify the import:
 
-```powershell
-.\venv\Scripts\Activate.ps1
-```
+~~~powershell
+python -c "import pydivert; print(pydivert.__version__)"
+~~~
 
----
-
-### ❌ `ImportError: cannot import name 'PyDivert' from 'pydivert'`
-
-The class was renamed in `pydivert ≥ 2.0`.
-
-Use:
-
-```python
-WinDivert
-```
-
-instead of:
-
-```python
-PyDivert
-```
-
-This repository already uses the updated API.
-
----
-
-### ❌ `RuntimeError: WinDivert handle is not open`
-
-**Likely causes, in order:**
-
-1. **Not running as Administrator**
-   Open an elevated PowerShell session.
-
-2. **Antivirus is blocking WinDivert**
-   Review the exclusions described in the installation section.
-
-3. **Unsupported Python version**
-   Python 3.13/3.14 is not supported by the current `pydivert` setup.
-
-   Recreate the environment using Python 3.12:
-
-   ```powershell
-   py -3.12 -m venv venv
-   .\venv\Scripts\Activate.ps1
-   pip install pydivert
-   ```
-
----
-
-### ❌ `WinDivert1.4.sys` Driver Not Found
-
-Check the driver service:
-
-```powershell
-sc query WinDivert1.4
-```
-
-If the service is not running, reinstall `pydivert`:
-
-```powershell
-pip install --force-reinstall pydivert
-```
-
----
-
-### ❌ `Access is denied` When Adding Defender Exclusions
-
-The PowerShell session is probably not elevated.
-
-Right-click PowerShell and select:
-
-**Run as administrator**
-
-Alternatively, use:
-
-**Windows Security → Virus & threat protection → Exclusions**
-
----
-
-### ❌ `Address already in use`
-
-Another process is already using `LISTEN_PORT`.
-
-Check which process owns port `8080`:
-
-```powershell
-netstat -ano | findstr :8080
-```
-
-Then terminate the conflicting process if appropriate:
-
-```powershell
-taskkill /PID <pid> /F
-```
-
-Alternatively, change `LISTEN_PORT` in `config.json`.
-
----
-
-### ❌ Connections Succeed but DPI Still Blocks
+### WinDivert handle cannot be opened
 
 Check the following:
 
-* Verify that the fake `ClientHello` ACK was received.
+1. Run with the privileges required by your WinDivert installation.
+2. Confirm that the installed Python version is supported.
+3. Reinstall the dependency if the installation is incomplete.
+4. Check Windows Event Viewer and application logs.
+5. Verify that endpoint security software is not blocking the driver.
 
-* Look for:
+Do not disable security controls blindly. On managed devices, follow the organization's security process.
 
-  ```text
-  Fake-data ACK received for ...; handshake complete.
-  ```
+### Address already in use
 
-* Try another entry from `SNI_LIST`.
+Identify the process using the configured port:
 
-* Confirm that `BYPASS_METHOD` is supported. The current implementation supports only:
+~~~powershell
+netstat -ano | findstr :1080
+~~~
 
-  ```text
-  wrong_seq
-  ```
+Change LISTEN_PORT to an available port or stop the conflicting process if authorized.
+
+### Configuration validation fails
+
+Check:
+
+- IP address syntax
+- TCP port range
+- TLS version
+- SNI list contents
+- retry values
+- JSON syntax
+
+A minimal JSON validation check is:
+
+~~~powershell
+python -m json.tool config.json
+~~~
+
+### Connections fail unexpectedly
+
+Work through the layers in order:
+
+~~~text
+Configuration
+    ↓
+Python dependencies
+    ↓
+Listener
+    ↓
+Outbound TCP connection
+    ↓
+WinDivert availability
+    ↓
+Packet processing
+    ↓
+TLS handshake
+    ↓
+Application relay
+~~~
+
+Collect logs at the first failing layer rather than assuming the failure is caused by TLS.
 
 ---
 
 ## 🛡️ Security Considerations
 
-* **Run only on networks you own or are explicitly authorized to test.** Bypassing DPI may violate local laws, organizational policies, or terms of service.
-* The proxy has **no authentication on the listening socket**. Do not bind to `0.0.0.0` on a public or untrusted network unless you add appropriate access controls.
-* The injected `ClientHello` is forged. Legitimate servers may observe an unusual or mismatched handshake pattern and could rate-limit or block traffic.
-* Source IP addresses in `config.json` must be valid and are checked with `inet_pton` at startup to prevent invalid filter configuration.
+Because this project operates close to the network stack, treat it as security-sensitive software.
+
+### Use an isolated test environment
+
+Recommended environments include:
+
+- a dedicated Windows test machine
+- a virtual machine
+- a private lab network
+- systems you own or have explicit authorization to test
+
+### Avoid accidental exposure
+
+- Prefer 127.0.0.1 for local experiments.
+- Avoid binding to all interfaces unless required.
+- Do not expose the service directly to the public internet.
+- Monitor listening ports before and after testing.
+
+### Protect the host
+
+WinDivert operates at a low level in the Windows networking stack. Keep Windows, Python, dependencies, and endpoint protection software maintained.
+
+### Responsible research
+
+The techniques represented by this project can affect network controls and traffic interpretation. Use them to understand protocols and validate systems you are authorized to assess—not to defeat controls on networks you do not own.
+
+For security disclosures, see [SECURITY.md](SECURITY.md).
+
+---
+
+## 🧑‍💻 Development
+
+### Recommended workflow
+
+~~~text
+Read the existing implementation
+        ↓
+Create a focused change
+        ↓
+Test in an isolated environment
+        ↓
+Inspect logs and packet behavior
+        ↓
+Run regression checks
+        ↓
+Document the behavior
+        ↓
+Commit with a clear message
+~~~
+
+### Suggested reading order
+
+1. config.json — understand runtime inputs.
+2. SNI.py — follow application startup and connection lifecycle.
+3. utils/Network.py — inspect network helpers.
+4. utils/Packet.py — study packet and TLS field handling.
+5. Fake_Handshake.py — follow handshake construction.
+6. Injector.py — understand packet-processing coordination.
+7. Log_Monitoring.py — review observability.
 
 ---
 
 ## 🤝 Contributing
 
-Contributions are welcome.
+Contributions are welcome when they improve reliability, documentation, testing, maintainability, or authorized security research capabilities.
 
 1. Fork the repository.
+2. Create a focused feature branch.
+3. Make a small, testable change.
+4. Update documentation when behavior changes.
+5. Run the relevant checks locally.
+6. Use a clear Conventional Commit message.
+7. Open a pull request with a concise explanation.
 
-2. Create a feature branch:
-
-   ```bash
-   git checkout -b feature/amazing-feature
-   ```
-
-3. Commit your changes:
-
-   ```bash
-   git commit -m "feat: add amazing feature"
-   ```
-
-4. Push the branch:
-
-   ```bash
-   git push origin feature/amazing-feature
-   ```
-
-5. Open a Pull Request.
-
-Commit messages follow **[Conventional Commits](https://www.conventionalcommits.org/)**.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for repository-specific guidance.
 
 ---
 
 ## 📄 License
 
-This project is licensed under the **MIT License**.
+This project is released under the **MIT License**.
 
-See the [`LICENSE`](LICENSE) file for details.
-
----
-
-## 📞 Contact
-
-* **GitHub:** [ItsWanheda](https://github.com/ItsWanheda)
-* **Email:** [Wanheda.work@gmail.com](mailto:Wanheda.work@gmail.com)
-* **Maintainer:** **ItsWanheda**
+See [LICENSE](LICENSE) for the complete license text.
 
 ---
 
-> [!IMPORTANT]
-> **Disclaimer:** This tool is intended for educational and legitimate privacy purposes only. Users are responsible for complying with all applicable laws, regulations, network policies, and terms of service in their jurisdiction. Misuse of this tool to bypass security measures or access unauthorized resources is strictly prohibited.
+## 👤 Maintainer
+
+**ItsWanheda**
+
+- GitHub: [@ItsWanheda](https://github.com/ItsWanheda)
+- Repository: [SNI-SPOOFING](https://github.com/ItsWanheda/SNI-SPOOFING)
+
+---
+
+## ⚠️ Disclaimer
+
+This software is provided for educational, research, and authorized security-testing purposes.
+
+The maintainer does not authorize the use of this project to:
+
+- bypass access controls without permission
+- interfere with networks or systems belonging to others
+- evade organizational security policies
+- disrupt services or communications
+- access restricted resources without authorization
+
+You are responsible for understanding and complying with the laws, regulations, contracts, and network policies that apply to your environment.
+
+---
+
+<p align="center">
+  <sub>Built for protocol research, network engineering, and authorized security testing.</sub>
+</p>
